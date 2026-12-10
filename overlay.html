@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ACSL Christmas Gameday – Stream-Overlay</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<style>
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;width:100%;height:100%;background:transparent;overflow:hidden;}
+  body{font-family:"Segoe UI", Arial, Helvetica, sans-serif; color:#fff; user-select:none;}
+
+  /* Compact bar, right edge, vertically centered — OBS Browser Source with
+     transparent background (no extra setup needed, page itself has none). */
+  #bar{
+    position:fixed; right:18px; top:50%; transform:translateY(-50%);
+    width:min(300px, 32vw);
+    display:flex; flex-direction:column; gap:10px;
+  }
+  .row{
+    position:relative; overflow:visible; container-type:inline-size;
+    display:flex; align-items:center; justify-content:space-between;
+    background:rgba(10,12,20,0.6);
+    border-left:6px solid var(--team-color,#888);
+    border-radius:10px;
+    padding:10px 14px;
+  }
+  .row.total{ border-left-color:#f0c419; background:rgba(10,12,20,0.72); }
+  .label{ font-size:13px; font-weight:800; text-transform:uppercase; letter-spacing:1px; opacity:0.85; }
+  .amount{ font-size:22px; font-weight:900; transition:transform .15s ease-out; display:inline-block; }
+  .row.total .label{ color:#f0c419; }
+  .row.total .amount{ font-size:26px; }
+  .amount.pulse{ transform:scale(1.22); }
+
+  .fly-ball{ position:absolute; left:50%; top:50%; pointer-events:none; z-index:5; }
+  .fly-ball img{ display:block; width:100%; height:auto; }
+  .fly-ball.kugel{ filter:drop-shadow(0 4px 10px rgba(0,0,0,0.5)); }
+</style>
+</head>
+<body>
+  <div id="bar">
+    <div class="row" id="rowHome">
+      <span class="label" id="homeLabel"></span>
+      <span class="amount" id="homeAmount">0 €</span>
+    </div>
+    <div class="row" id="rowAway">
+      <span class="label" id="awayLabel"></span>
+      <span class="amount" id="awayAmount">0 €</span>
+    </div>
+    <div class="row total">
+      <span class="label">Gesamt</span>
+      <span class="amount" id="totalAmount">0 €</span>
+    </div>
+  </div>
+
+<script>
+/* ================= SOUND (same approach as counter.html, duplicated here
+   on purpose — generic Web Audio helpers, small enough that sharing a file
+   isn't worth the indirection; keep both copies in sync if ever changed) */
+let actx = null;
+function audioCtx(){ return actx || (actx = new (window.AudioContext||window.webkitAudioContext)()); }
+function unlockAudio(){ try{ const ctx = audioCtx(); if(ctx.state === "suspended") ctx.resume(); }catch(e){} }
+function playTwinkle(){
+  try{
+    const ctx = audioCtx(); const now = ctx.currentTime;
+    [1046.5, 1318.5, 1568, 2093].forEach((freq, i) => {
+      const osc = ctx.createOscillator(), gain = ctx.createGain();
+      osc.type = "triangle"; osc.frequency.value = freq;
+      const t0 = now + i*0.07;
+      gain.gain.setValueAtTime(0, t0);
+      gain.gain.linearRampToValueAtTime(0.18, t0+0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0+0.22);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t0); osc.stop(t0+0.25);
+    });
+  }catch(e){}
+}
+function playPlop(){
+  try{
+    const ctx = audioCtx(); const now = ctx.currentTime;
+    const osc = ctx.createOscillator(), gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.exponentialRampToValueAtTime(90, now+0.18);
+    gain.gain.setValueAtTime(0.22, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now+0.22);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now); osc.stop(now+0.25);
+  }catch(e){}
+}
+// One-time audio unlock: browsers (incl. OBS' embedded Chromium) require a
+// click before Web Audio can play. In OBS: Rechtsklick auf die Quelle →
+// "Interagieren" → einmal irgendwo ins Overlay klicken, dann bleibt der Ton
+// fuer den Rest der Session freigeschaltet.
+document.addEventListener("click", unlockAudio, { once:true });
+
+/* ================= POP + STAR + FLY-TO-NUMBER ANIMATION =================
+   Same 40-frame WebP clip as counter.html (real alpha, from Lukas' eigenem
+   animation.mov), skaliert auf die Zeile statt auf ein Spardosen-Glas —
+   poppt über der Zeile auf, schrumpft dann in die Zahl hinein und verblasst. */
+const SEQ_FRAMES = 40, SEQ_FPS = 25;
+const SEQ_BALL_CX = 0.475, SEQ_BALL_CY = 0.593; // measured: ball-center as fraction of the frame
+const SEQ_BALL_W = 110; // cqw of the ROW's own width — sichtbarer Pop, bleibt aber in der Leiste
+const KUGEL_CX = 0.494, KUGEL_CY = 0.611;
+const KUGEL_W = SEQ_BALL_W * 0.5747;
+
+const seqImages = [];
+for(let i=1; i<=SEQ_FRAMES; i++){
+  const img = new Image();
+  img.src = `assets/anim/f${String(i).padStart(3,"0")}.webp`;
+  seqImages.push(img);
+}
+
+function popAt(side){
+  const row = document.getElementById(side === "home" ? "rowHome" : "rowAway");
+  const amountEl = document.getElementById(side === "home" ? "homeAmount" : "awayAmount");
+  if(!row || !amountEl) return;
+
+  const seq = document.createElement("div");
+  seq.className = "fly-ball";
+  seq.style.width = SEQ_BALL_W + "cqw";
+  seq.style.transform = `translate(-${SEQ_BALL_CX*100}%, -${SEQ_BALL_CY*100}%)`;
+  const seqImg = document.createElement("img");
+  seqImg.src = seqImages[0].src;
+  seq.appendChild(seqImg);
+  row.appendChild(seq);
+
+  setTimeout(playTwinkle, 220); // roughly when the stars start bursting in the clip
+
+  let frame = 0;
+  const timer = setInterval(() => {
+    frame++;
+    if(frame >= SEQ_FRAMES){
+      clearInterval(timer);
+      seq.remove();
+      flyToAmount(row, amountEl);
+      return;
+    }
+    seqImg.src = seqImages[frame].src;
+  }, 1000/SEQ_FPS);
+}
+
+function flyToAmount(row, amountEl){
+  const rowRect = row.getBoundingClientRect();
+  const amtRect = amountEl.getBoundingClientRect();
+  const targetXPct = ((amtRect.left + amtRect.width/2 - rowRect.left) / rowRect.width) * 100;
+  const targetYPct = ((amtRect.top + amtRect.height/2 - rowRect.top) / rowRect.height) * 100;
+
+  const ball = document.createElement("div");
+  ball.className = "fly-ball kugel";
+  ball.style.width = KUGEL_W + "cqw";
+  ball.innerHTML = '<img src="assets/kugel_hd.png" alt="">';
+  row.appendChild(ball);
+
+  const t = (s,r) => `translate(-${KUGEL_CX*100}%, -${KUGEL_CY*100}%) scale(${s}) rotate(${r}deg)`;
+  const anim = ball.animate([
+    { left:"50%", top:"50%", transform:t(1,0), opacity:1, offset:0, easing:"ease-in" },
+    { left:targetXPct+"%", top:targetYPct+"%", transform:t(0.15,10), opacity:1, offset:0.85, easing:"ease-out" },
+    { left:targetXPct+"%", top:targetYPct+"%", transform:t(0.08,10), opacity:0, offset:1 }
+  ], { duration: 500 });
+
+  anim.onfinish = () => {
+    ball.remove();
+    playPlop();
+    amountEl.classList.add("pulse");
+    setTimeout(() => amountEl.classList.remove("pulse"), 160);
+  };
+}
+
+/* ================= STATE (read-only — reiner Realtime-Spiegel des Counters) ================= */
+function euro(n){ return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".") + " €"; }
+
+let state = { currentGame:1, games:{} };
+GAMES.forEach(g => state.games[g.id] = { home:0, away:0 });
+let firstLoad = true;
+
+function rowToState(row){ return { currentGame: row.current_game, games: JSON.parse(JSON.stringify(row.games)) }; }
+
+function diffAndAnimate(beforeGames, beforeGameId){
+  if(beforeGameId !== state.currentGame) return; // ein Spielwechsel im selben Tick — nichts animieren
+  const gid = state.currentGame;
+  const before = beforeGames[gid] || { home:0, away:0 };
+  const now = state.games[gid] || { home:0, away:0 };
+  ["home","away"].forEach(side => {
+    const inc = now[side] - before[side];
+    for(let i=0; i<inc; i++) popAt(side);
+  });
+}
+
+function render(){
+  const game = GAMES.find(g => g.id === state.currentGame) || GAMES[0];
+  const home = (state.games[game.id] && state.games[game.id].home) || 0;
+  const away = (state.games[game.id] && state.games[game.id].away) || 0;
+
+  document.getElementById("rowHome").style.setProperty("--team-color", TEAMS[game.home].color);
+  document.getElementById("rowAway").style.setProperty("--team-color", TEAMS[game.away].color);
+  document.getElementById("homeLabel").textContent = TEAMS[game.home].name;
+  document.getElementById("awayLabel").textContent = TEAMS[game.away].name;
+  document.getElementById("homeAmount").textContent = euro(home*DONATION_PER_FT);
+  document.getElementById("awayAmount").textContent = euro(away*DONATION_PER_FT);
+
+  let totalFt = 0;
+  GAMES.forEach(g => { const c = state.games[g.id]; if(c) totalFt += (c.home + c.away); });
+  document.getElementById("totalAmount").textContent = euro(totalFt*DONATION_PER_FT);
+}
+
+async function init(){
+  render(); // Default-Labels sofort zeigen, noch vor dem Netzwerk-Roundtrip
+  if(!window.supabase) return;
+  const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  const { data } = await sb.from(TABLE).select("*").eq("id", ROW_ID).single();
+  if(data){ state = rowToState(data); }
+  firstLoad = false;
+  render();
+
+  sb.channel("christmas_counter_overlay")
+    .on("postgres_changes", { event:"UPDATE", schema:"public", table:TABLE, filter:"id=eq."+ROW_ID }, (payload) => {
+      const before = JSON.parse(JSON.stringify(state.games));
+      const beforeGame = state.currentGame;
+      state = rowToState(payload.new);
+      if(!firstLoad) diffAndAnimate(before, beforeGame);
+      render();
+    })
+    .subscribe();
+}
+init();
+</script>
+</body>
+</html>

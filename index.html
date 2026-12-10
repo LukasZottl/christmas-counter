@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ACSL Christmas Gameday – Spendentopf</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
 <style>
   :root{ --gold:#f0c419; --red:#d1263b; }
   *{box-sizing:border-box;}
@@ -125,36 +126,9 @@
 <div id="flyOverlay"></div>
 
 <script>
-/* ================= CONFIG ================= */
-const DONATION_PER_FT = 25;
-const EVENT_LABEL = "ACSL Christmas Gameday · 12.12.2026 · Wiener Stadthalle B";
-
-const TEAMS = {
-  WU:      { name:"WU",       color:"#3e00ff" },
-  MEDUNI:  { name:"MedUni",   color:"#04a550" },
-  UNIWIEN: { name:"Uni Wien", color:"#4CB9FC" },
-  TU:      { name:"TU",       color:"#722899" }
-};
-
-const GAMES = [
-  { id:1, label:"Damenmatchup",  home:"WU",      away:"MEDUNI", bg:"assets/game1_bg.jpg" },
-  { id:2, label:"Herrenmatchup", home:"WU",      away:"MEDUNI", bg:"assets/game2_bg.jpg" },
-  { id:3, label:"Herrenmatchup", home:"UNIWIEN", away:"TU",     bg:"assets/game3_bg.jpg" }
-];
-const GAME_COUNT = GAMES.length;
-
-/* Pixel positions measured on the 1920x1080 background templates
-   (game1_bg/game2_bg/game3_bg — jar + white info-boxes are baked into the
-   background art itself now, identical position across all 3 images). */
-const REF_W = 1920, REF_H = 1080;
-const LAYOUT = {
-  totalBox:  { cx:960,  cy:237.5, w:576 },
-  leftBox:   { cx:594,  cy:954,   w:300 },
-  rightBox:  { cx:1375, cy:954,   w:300 },
-  leftJar:   { cx:503,  cy:608, rx:300, ry:170 },
-  rightJar:  { cx:1417, cy:608, rx:300, ry:170 }
-};
-const BALL_ASPECT = 145/116; // Kugel.png height/width
+/* CONFIG (SUPABASE_URL/ANON_KEY/TABLE/ROW_ID, DONATION_PER_FT, EVENT_LABEL,
+   TEAMS, GAMES, GAME_COUNT, REF_W/REF_H, LAYOUT, BALL_ASPECT) now lives in
+   config.js, shared with overlay.html — see README "Konfiguration". */
 
 /* ================= STATE =================
    Sync backend: Supabase (same project as the ACSL CRM, own isolated
@@ -163,10 +137,6 @@ const BALL_ASPECT = 145/116; // Kugel.png height/width
    requires every viewer to be signed into a Claude account — this page
    must open for anyone with the link, no login at all. localStorage is
    only an instant local cache for the very first paint. */
-const SUPABASE_URL = "https://mtbjwhbobxvgwgdzswrf.supabase.co";
-const SUPABASE_ANON_KEY = "sb_publishable_efdrOJxoEck30HMtvdvseQ_IRfgWiIs";
-const TABLE = "christmas_counter_state";
-const ROW_ID = 1;
 const STORAGE_KEY = "acsl_xmas_spenden_v4";
 
 function defaultState(){
