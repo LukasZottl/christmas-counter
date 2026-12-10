@@ -53,6 +53,15 @@
   .ball{ position:absolute; transform:translate(-50%,-50%); pointer-events:none; filter:drop-shadow(0 2px 3px rgba(0,0,0,0.35)); }
   .ball img{ display:block; width:100%; height:auto; }
 
+  /* ---------- freethrow pop+star+fly animation overlay ----------
+     Lives OUTSIDE #app (fixed, repositioned onto the live .stage rect after
+     every render) so a mid-flight animation survives even if something else
+     (undo, game switch, a second freethrow) re-renders #app in the meantime. */
+  #flyOverlay{ position:fixed; pointer-events:none; overflow:hidden; z-index:20; container-type:inline-size; }
+  .fly-ball{ position:absolute; left:50%; top:50%; pointer-events:none; }
+  .fly-ball img{ display:block; width:100%; height:auto; }
+  .fly-ball.kugel{ filter:drop-shadow(0 6px 14px rgba(0,0,0,0.5)); }
+
   /* ---------- control-only chrome above/below the stage ---------- */
   .topbar{ text-align:center; padding: clamp(8px,1.5vh,18px) 10px 6px; }
   .event-title{ font-size: clamp(12px, 1.8vmin, 18px); letter-spacing:2px; text-transform:uppercase; color:#eef6ff; opacity:0.75; margin:0 0 8px; }
@@ -113,6 +122,7 @@
 <body>
 <div class="snowfall" id="snowfall"></div>
 <div id="app"></div>
+<div id="flyOverlay"></div>
 
 <script>
 /* ================= CONFIG ================= */
@@ -127,20 +137,22 @@ const TEAMS = {
 };
 
 const GAMES = [
-  { id:1, label:"Damenmatchup",  home:"WU",      away:"MEDUNI", bg:"assets/wu_meduni_bg.jpg" },
-  { id:2, label:"Herrenmatchup", home:"WU",      away:"MEDUNI", bg:"assets/wu_meduni_bg.jpg" },
-  { id:3, label:"Herrenmatchup", home:"UNIWIEN", away:"TU",     bg:"assets/uniwien_tu_bg.jpg" },
-  { id:4, label:"Damenmatchup",  home:"UNIWIEN", away:"TU",     bg:"assets/uniwien_tu_bg.jpg" }
+  { id:1, label:"Damenmatchup",  home:"WU",      away:"MEDUNI", bg:"assets/game1_bg.jpg" },
+  { id:2, label:"Herrenmatchup", home:"WU",      away:"MEDUNI", bg:"assets/game2_bg.jpg" },
+  { id:3, label:"Herrenmatchup", home:"UNIWIEN", away:"TU",     bg:"assets/game3_bg.jpg" }
 ];
+const GAME_COUNT = GAMES.length;
 
-/* Pixel positions measured on the 1920x1080 background templates */
+/* Pixel positions measured on the 1920x1080 background templates
+   (game1_bg/game2_bg/game3_bg — jar + white info-boxes are baked into the
+   background art itself now, identical position across all 3 images). */
 const REF_W = 1920, REF_H = 1080;
 const LAYOUT = {
-  totalBox:  { cx:960,   cy:227.5, w:590 },
-  leftBox:   { cx:504.5, cy:955,   w:419 },
-  rightBox:  { cx:1419.5,cy:955,   w:419 },
-  leftJar:   { cx:500,  cy:670, rx:300, ry:195 },
-  rightJar:  { cx:1420, cy:670, rx:300, ry:195 }
+  totalBox:  { cx:960,  cy:237.5, w:576 },
+  leftBox:   { cx:594,  cy:954,   w:300 },
+  rightBox:  { cx:1375, cy:954,   w:300 },
+  leftJar:   { cx:503,  cy:608, rx:300, ry:170 },
+  rightJar:  { cx:1417, cy:608, rx:300, ry:170 }
 };
 const BALL_ASPECT = 145/116; // Kugel.png height/width
 
@@ -162,17 +174,28 @@ function defaultState(){
   GAMES.forEach(g => games[g.id] = { home:0, away:0 });
   return { currentGame:1, games };
 }
+// Defends against a stale cache/row from before a GAMES-count change (e.g. the
+// 4→3 games edit): clamps currentGame into range and fills in any game id
+// that's missing from .games, instead of crashing render() on bad old data.
+function normalizeState(s){
+  if(!s || !s.games) return defaultState();
+  GAMES.forEach(g => { if(!s.games[g.id]) s.games[g.id] = { home:0, away:0 }; });
+  s.currentGame = Math.min(GAME_COUNT, Math.max(1, s.currentGame || 1));
+  return s;
+}
 function loadState(){
   try{
     const raw = localStorage.getItem(STORAGE_KEY);
-    if(raw){ const parsed = JSON.parse(raw); if(parsed && parsed.games) return parsed; }
+    if(raw){ const parsed = JSON.parse(raw); if(parsed && parsed.games) return normalizeState(parsed); }
   }catch(e){}
   return defaultState();
 }
 let state = loadState();
+let pendingBalls = {};   // "gameId_side" -> balls whose fly-animation hasn't landed yet
+let activeAnims = [];    // {cleanup()} for every in-flight animation, so a game switch/reset can cut them short
 
 function rowToState(row){
-  return { currentGame: row.current_game, games: JSON.parse(JSON.stringify(row.games)) };
+  return normalizeState({ currentGame: row.current_game, games: JSON.parse(JSON.stringify(row.games)) });
 }
 function stateToRow(s){
   return { current_game: s.currentGame, games: s.games, updated_at: new Date().toISOString() };
@@ -203,7 +226,14 @@ async function initCloudSync(){
 
   sb.channel("christmas_counter_sync")
     .on("postgres_changes", { event: "UPDATE", schema: "public", table: TABLE, filter: "id=eq." + ROW_ID }, (payload) => {
+      // Diff against what THIS device already shows before overwriting it:
+      // on the device that made the change, state already reflects it (set
+      // optimistically in applyLocalChange), so the diff is 0 — no duplicate
+      // animation. On every other device the diff is the real increase.
+      const before = JSON.parse(JSON.stringify(state.games));
+      const beforeGame = state.currentGame;
       state = rowToState(payload.new);
+      diffAndAnimate(before, beforeGame);
       render();
     })
     .subscribe((status) => {
@@ -222,22 +252,51 @@ function persist(){
   }
 }
 
-function addFreethrow(gameId, side){
-  state.games[gameId][side] += 1;
+/* Runs a local state mutation, then animates exactly the sides that actually
+   increased (diffed against the pre-mutation snapshot) before persisting —
+   the same diff path the realtime handler above uses for remote changes. */
+function applyLocalChange(mutatorFn){
+  const before = JSON.parse(JSON.stringify(state.games));
+  const beforeGame = state.currentGame;
+  mutatorFn();
+  diffAndAnimate(before, beforeGame);
   persist(); render();
+}
+function diffAndAnimate(beforeGames, beforeGameId){
+  if(beforeGameId !== state.currentGame) return; // a game switch landed in the same tick — nothing to animate
+  const gid = state.currentGame;
+  const before = beforeGames[gid] || { home:0, away:0 };
+  const now = state.games[gid] || { home:0, away:0 };
+  ["home","away"].forEach(side => {
+    const inc = now[side] - before[side];
+    for(let i=0; i<inc; i++) spawnFreethrowAnimation(gid, side);
+  });
+}
+
+function addFreethrow(gameId, side){
+  unlockAudio(); // synchronous, inside the click handler — safest spot to unlock the AudioContext
+  applyLocalChange(() => { state.games[gameId][side] += 1; });
   const g = GAMES.find(x=>x.id===gameId);
   flashToast("+25 € für " + TEAMS[g[side]].name + "!");
 }
 function undoFreethrow(gameId, side){
-  state.games[gameId][side] = Math.max(0, state.games[gameId][side] - 1);
+  applyLocalChange(() => { state.games[gameId][side] = Math.max(0, state.games[gameId][side] - 1); });
+}
+function setGame(id){
+  clearAllAnimations();
+  state.currentGame = Math.min(GAME_COUNT, Math.max(1, id));
   persist(); render();
 }
-function setGame(id){ state.currentGame = Math.min(4, Math.max(1, id)); persist(); render(); }
 
 let resetConfirmOpen = false;
 function openResetConfirm(){ resetConfirmOpen = true; render(); }
 function closeResetConfirm(){ resetConfirmOpen = false; render(); }
-function confirmReset(){ state = defaultState(); resetConfirmOpen = false; persist(); render(); }
+function confirmReset(){
+  clearAllAnimations();
+  state = defaultState();
+  resetConfirmOpen = false;
+  persist(); render();
+}
 
 function grandTotalEuro(){
   let ft = 0;
@@ -247,6 +306,148 @@ function grandTotalEuro(){
 function formatThousands(n){ return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, "."); }
 function euro(n){ return formatThousands(n) + " €"; }
 function freiwurfText(n){ return n === 1 ? "1 Freiwurf" : n + " Freiwürfe"; }
+
+/* ================= FREETHROW ANIMATION + SOUND =================
+   Lukas' own pop+star-burst clip (40 frames @25fps, real alpha channel,
+   extracted from his animation.mov) — approved design, then a short custom
+   "fly into the glass" tail so the ball doesn't just sit in the middle.
+   Runs via #flyOverlay (see CSS) so it survives any #app re-render. */
+const SEQ_FRAMES = 40, SEQ_FPS = 25;
+const SEQ_BALL_CX = 0.475, SEQ_BALL_CY = 0.593; // measured: ball-center as fraction of the frame
+const SEQ_BALL_W  = 72; // cqw — big pop across (most of) the whole display, per Lukas' feedback
+
+// kugel_hd.png: measured ball-center fraction + width DERIVED from SEQ_BALL_W
+// (same ratio keeps its sphere diameter matching the sequence's sphere 1:1 at
+// the handoff moment — no visible size jump when the clip ends and the fly-
+// away starts).
+const KUGEL_CX = 0.494, KUGEL_CY = 0.611;
+const KUGEL_W  = SEQ_BALL_W * 0.5747;
+
+const seqImages = [];
+for(let i=1; i<=SEQ_FRAMES; i++){
+  const img = new Image();
+  img.src = `assets/anim/f${String(i).padStart(3,"0")}.webp`;
+  seqImages.push(img);
+}
+
+let actx = null;
+function audioCtx(){ return actx || (actx = new (window.AudioContext||window.webkitAudioContext)()); }
+function unlockAudio(){ try{ const ctx = audioCtx(); if(ctx.state === "suspended") ctx.resume(); }catch(e){} }
+function playTwinkle(){
+  try{
+    const ctx = audioCtx(); const now = ctx.currentTime;
+    [1046.5, 1318.5, 1568, 2093].forEach((freq, i) => {
+      const osc = ctx.createOscillator(), gain = ctx.createGain();
+      osc.type = "triangle"; osc.frequency.value = freq;
+      const t0 = now + i*0.07;
+      gain.gain.setValueAtTime(0, t0);
+      gain.gain.linearRampToValueAtTime(0.18, t0+0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0+0.22);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t0); osc.stop(t0+0.25);
+    });
+  }catch(e){}
+}
+function playPlop(){
+  try{
+    const ctx = audioCtx(); const now = ctx.currentTime;
+    const osc = ctx.createOscillator(), gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.exponentialRampToValueAtTime(90, now+0.18);
+    gain.gain.setValueAtTime(0.22, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now+0.22);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now); osc.stop(now+0.25);
+  }catch(e){}
+}
+
+function clearAllAnimations(){
+  activeAnims.forEach(e => e.cleanup());
+  activeAnims = [];
+  pendingBalls = {};
+  const overlay = document.getElementById("flyOverlay");
+  if(overlay) overlay.innerHTML = "";
+}
+
+function syncFlyOverlay(){
+  const stage = document.querySelector(".stage");
+  const overlay = document.getElementById("flyOverlay");
+  if(!stage || !overlay) return;
+  const r = stage.getBoundingClientRect();
+  overlay.style.left = r.left + "px";
+  overlay.style.top = r.top + "px";
+  overlay.style.width = r.width + "px";
+  overlay.style.height = r.height + "px";
+}
+window.addEventListener("resize", syncFlyOverlay);
+
+function spawnFreethrowAnimation(gameId, side){
+  const key = gameId + "_" + side;
+  pendingBalls[key] = (pendingBalls[key]||0) + 1;
+  const overlay = document.getElementById("flyOverlay");
+  if(!overlay){ pendingBalls[key] = Math.max(0, pendingBalls[key]-1); return; }
+
+  const entry = { cleanup(){} };
+  activeAnims.push(entry);
+
+  const seq = document.createElement("div");
+  seq.className = "fly-ball";
+  seq.style.width = SEQ_BALL_W + "cqw";
+  seq.style.transform = `translate(-${SEQ_BALL_CX*100}%, -${SEQ_BALL_CY*100}%)`;
+  const seqImg = document.createElement("img");
+  seqImg.src = seqImages[0].src;
+  seq.appendChild(seqImg);
+  overlay.appendChild(seq);
+
+  setTimeout(playTwinkle, 220); // roughly when the stars start bursting in the clip
+
+  let frame = 0;
+  const timer = setInterval(() => {
+    frame++;
+    if(frame >= SEQ_FRAMES){
+      clearInterval(timer);
+      seq.remove();
+      startFly(overlay, side, key, entry);
+      return;
+    }
+    seqImg.src = seqImages[frame].src;
+  }, 1000/SEQ_FPS);
+  entry.cleanup = () => { clearInterval(timer); seq.remove(); pendingBalls[key] = Math.max(0,(pendingBalls[key]||0)-1); };
+}
+
+function startFly(overlay, side, key, entry){
+  const jar = side === "home" ? LAYOUT.leftJar : LAYOUT.rightJar;
+  const targetXPct = (jar.cx / REF_W * 100);
+  const targetYPct = (jar.cy / REF_H * 100) - 6; // aim a bit above jar center, like dropping in
+
+  const ball = document.createElement("div");
+  ball.className = "fly-ball kugel";
+  ball.style.width = KUGEL_W + "cqw";
+  ball.innerHTML = '<img src="assets/kugel_hd.png" alt="">';
+  overlay.appendChild(ball);
+
+  const t = (s,r) => `translate(-${KUGEL_CX*100}%, -${KUGEL_CY*100}%) scale(${s}) rotate(${r}deg)`;
+  // true pile-ball size (BALL_MAX_D is declared further down, but by the
+  // time any animation actually runs the whole script has long finished).
+  const pileBallW = (BALL_MAX_D / REF_W) * 100; // cqw
+  const scaleMid = pileBallW / KUGEL_W;     // ball ~= true pile-ball size just before it lands
+  const scaleEnd = scaleMid * (0.3/0.42);   // then a touch smaller as it fades
+  const anim = ball.animate([
+    { left:"50%", top:"50%", transform:t(1,0), opacity:1, offset:0, easing:"ease-in" },
+    { left:targetXPct+"%", top:targetYPct+"%", transform:t(scaleMid,10), opacity:1, offset:0.85, easing:"ease-out" },
+    { left:targetXPct+"%", top:targetYPct+"%", transform:t(scaleEnd,10), opacity:0, offset:1 }
+  ], { duration: 600 });
+  entry.cleanup = () => { anim.cancel(); ball.remove(); pendingBalls[key] = Math.max(0,(pendingBalls[key]||0)-1); };
+
+  anim.onfinish = () => {
+    ball.remove();
+    playPlop();
+    activeAnims = activeAnims.filter(e => e !== entry);
+    pendingBalls[key] = Math.max(0, (pendingBalls[key]||0) - 1);
+    render();
+  };
+}
 
 /* ================= BALL PILE LAYOUT =================
    Fixed ball size (MAX_D) as long as it fits the safe inner zone of the
@@ -344,6 +545,10 @@ function pctBox(box){
 function stageHTML(game){
   const homeCount = state.games[game.id].home;
   const awayCount = state.games[game.id].away;
+  // the amount TEXT reflects the true total right away; the static BALL PILE
+  // only catches up once each fly-animation lands (see spawnFreethrowAnimation)
+  const homePile = Math.max(0, homeCount - (pendingBalls[game.id+"_home"]||0));
+  const awayPile = Math.max(0, awayCount - (pendingBalls[game.id+"_away"]||0));
   return `
   <div class="stage">
     <img class="stage-bg" src="${game.bg}" alt="">
@@ -359,8 +564,8 @@ function stageHTML(game){
       <div class="team-amount">${euro(awayCount*DONATION_PER_FT)}</div>
       <div class="team-sub">${freiwurfText(awayCount)}</div>
     </div>
-    ${ballsHTML(homeCount, LAYOUT.leftJar, "left_"+game.id)}
-    ${ballsHTML(awayCount, LAYOUT.rightJar, "right_"+game.id)}
+    ${ballsHTML(homePile, LAYOUT.leftJar, "left_"+game.id)}
+    ${ballsHTML(awayPile, LAYOUT.rightJar, "right_"+game.id)}
   </div>`;
 }
 
@@ -383,8 +588,8 @@ function render(){
         <p class="event-title">${EVENT_LABEL}</p>
         <div class="game-nav">
           <button onclick="setGame(${game.id-1})" ${game.id<=1?"disabled style='opacity:.3'":""}>‹</button>
-          <div class="game-label">Spiel ${game.id}/4 · ${TEAMS[game.home].name} vs ${TEAMS[game.away].name} – ${game.label}</div>
-          <button onclick="setGame(${game.id+1})" ${game.id>=4?"disabled style='opacity:.3'":""}>›</button>
+          <div class="game-label">Spiel ${game.id}/${GAME_COUNT} · ${TEAMS[game.home].name} vs ${TEAMS[game.away].name} – ${game.label}</div>
+          <button onclick="setGame(${game.id+1})" ${game.id>=GAME_COUNT?"disabled style='opacity:.3'":""}>›</button>
           <div class="game-dots">${GAMES.map(g=>`<button class="${g.id===game.id?'active':''}" onclick="setGame(${g.id})">${g.id}</button>`).join("")}</div>
         </div>
         <div><span class="sync-badge"><span class="sync-dot ${dbStatus}"></span>${syncLabels[dbStatus] || dbStatus}</span></div>
@@ -426,7 +631,7 @@ function render(){
       <div class="modal-backdrop">
         <div class="modal">
           <h3>Wirklich ALLES zurücksetzen?</h3>
-          <p>Alle 4 Spiele und der Gesamtbetrag werden auf 0 € gesetzt. Das kann nicht rückgängig gemacht werden.</p>
+          <p>Alle ${GAME_COUNT} Spiele und der Gesamtbetrag werden auf 0 € gesetzt. Das kann nicht rückgängig gemacht werden.</p>
           <div class="modal-actions">
             <button class="btn-cancel" onclick="closeResetConfirm()">Abbrechen</button>
             <button class="btn-confirm" onclick="confirmReset()">Ja, zurücksetzen</button>
@@ -436,6 +641,7 @@ function render(){
   }
 
   app.innerHTML = top + stageBlock + bottom + fsBtn + modal + '<div class="toast" id="toast"></div>';
+  syncFlyOverlay();
 }
 
 function displayUrl(){
@@ -456,6 +662,7 @@ function copyDisplayLink(){
   }
 }
 function toggleFullscreen(){
+  unlockAudio(); // the click is also the display device's one chance at a user-gesture to unlock sound
   if(!document.fullscreenElement){ document.documentElement.requestFullscreen().catch(()=>{}); }
   else{ document.exitFullscreen(); }
 }
