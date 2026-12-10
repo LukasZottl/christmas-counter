@@ -48,14 +48,9 @@
   /* ---------- flying ball + stars (the new animation) ---------- */
   .fly-ball{
     position:absolute; left:50%; top:50%; pointer-events:none; z-index:40;
-    filter: drop-shadow(0 6px 14px rgba(0,0,0,0.5));
   }
   .fly-ball img{ display:block; width:100%; height:auto; }
-  .fly-star{
-    position:absolute; left:50%; top:50%; pointer-events:none; z-index:39;
-    font-size:2.6cqw; color:var(--gold);
-    text-shadow:0 0 6px rgba(240,196,25,0.9), 0 0 14px rgba(255,255,255,0.6);
-  }
+  .fly-ball.kugel{ filter: drop-shadow(0 6px 14px rgba(0,0,0,0.5)); }
 </style>
 </head>
 <body>
@@ -187,54 +182,69 @@ function playPlop(){
   }catch(e){}
 }
 
-/* ===== the pop + spin + fly-to-glass animation ===== */
+/* ===== Lukas' own pop + star-burst clip (40 frames @25fps, real alpha) ===== */
+const SEQ_FRAMES = 40, SEQ_FPS = 25;
+const SEQ_BALL_CX = 0.475, SEQ_BALL_CY = 0.593; // measured: ball-center as fraction of the frame
+const SEQ_BALL_W  = 20; // cqw, display width of the sequence frame
+
+// kugel_hd.png: measured ball-center fraction + width chosen so its sphere
+// diameter matches the sequence's sphere diameter 1:1 at the handoff moment
+// (no visible size jump between "Lukas' clip ends" and "our fly-away starts").
+const KUGEL_CX = 0.494, KUGEL_CY = 0.611;
+const KUGEL_W  = 11.5;
+
+const seqImages = [];
+for(let i=1;i<=SEQ_FRAMES;i++){
+  const img = new Image();
+  img.src = `assets/anim/f${String(i).padStart(3,"0")}.webp`;
+  seqImages.push(img);
+}
+
+/* ===== play the clip, then fly the ball into the right glass ===== */
 function trigger(side){
   const stage = document.getElementById("stage");
+
+  const seq = document.createElement("div");
+  seq.className = "fly-ball";
+  seq.style.width = SEQ_BALL_W + "cqw";
+  seq.style.transform = `translate(-${SEQ_BALL_CX*100}%, -${SEQ_BALL_CY*100}%)`;
+  const seqImg = document.createElement("img");
+  seqImg.src = seqImages[0].src;
+  seq.appendChild(seqImg);
+  stage.appendChild(seq);
+
+  setTimeout(playTwinkle, 220); // roughly when the stars start bursting in the clip
+
+  let frame = 0;
+  const timer = setInterval(() => {
+    frame++;
+    if(frame >= SEQ_FRAMES){
+      clearInterval(timer);
+      seq.remove();
+      flyToGlass(stage, side);
+      return;
+    }
+    seqImg.src = seqImages[frame].src;
+  }, 1000/SEQ_FPS);
+}
+
+function flyToGlass(stage, side){
   const jar = side === "home" ? LAYOUT.leftJar : LAYOUT.rightJar;
   const targetXPct = (jar.cx / REF_W * 100);
   const targetYPct = (jar.cy / REF_H * 100) - 6; // aim a bit above jar center, like dropping in
 
-  playTwinkle();
-
-  // star burst
-  const starGlyphs = ["★","✦","✧","★","✦"];
-  for(let i=0;i<8;i++){
-    const star = document.createElement("div");
-    star.className = "fly-star";
-    star.textContent = starGlyphs[i % starGlyphs.length];
-    stage.appendChild(star);
-    const angle = (i/8)*Math.PI*2;
-    const dist = 11 + Math.random()*4; // vmin-ish via % of stage width
-    const dx = Math.cos(angle)*dist, dy = Math.sin(angle)*dist*0.7;
-    star.animate([
-      { transform:"translate(-50%,-50%) scale(0.2) rotate(0deg)", opacity:0, left:"50%", top:"50%" },
-      { transform:"translate(-50%,-50%) scale(1) rotate(60deg)", opacity:1, offset:0.3, left:(50)+"%", top:(50)+"%" },
-      { transform:"translate(-50%,-50%) scale(0.6) rotate(140deg)", opacity:0, left:(50+dx)+"%", top:(50+dy)+"%" }
-    ], { duration: 650, easing:"ease-out" }).onfinish = () => star.remove();
-  }
-
-  // big center ball popping, spinning slightly, HOLDING, then flying to the glass
   const ball = document.createElement("div");
-  ball.className = "fly-ball";
-  ball.style.width = "16cqw";
+  ball.className = "fly-ball kugel";
+  ball.style.width = KUGEL_W + "cqw";
   ball.innerHTML = '<img src="assets/kugel_hd.png" alt="">';
   stage.appendChild(ball);
 
-  // NOTE: easing lives on each KEYFRAME (paces the segment to the next one),
-  // never as one global option — a single global easing would otherwise warp
-  // the whole timeline (e.g. a bouncy curve finishing "visually" long before
-  // its declared duration), silently shrinking every hold/wait we set below.
+  const t = (s,r) => `translate(-${KUGEL_CX*100}%, -${KUGEL_CY*100}%) scale(${s}) rotate(${r}deg)`;
   const anim = ball.animate([
-    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(0.2) rotate(0deg)", opacity:0, offset:0, easing:"cubic-bezier(.34,1.56,.64,1)" },
-    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.35) rotate(-14deg)", opacity:1, offset:0.13, easing:"ease-in-out" },
-    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.18) rotate(10deg)", opacity:1, offset:0.24, easing:"ease-in-out" },
-    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.25) rotate(-6deg)", opacity:1, offset:0.36, easing:"ease-in-out" },
-    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.2) rotate(4deg)", opacity:1, offset:0.5, easing:"ease-in-out" },
-    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.22) rotate(-2deg)", opacity:1, offset:0.6, easing:"ease-in-out" },
-    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.2) rotate(0deg)", opacity:1, offset:0.82, easing:"ease-in" },
-    { left: targetXPct+"%", top: targetYPct+"%", transform:"translate(-50%,-50%) scale(0.42) rotate(8deg)", opacity:1, offset:0.97, easing:"ease-out" },
-    { left: targetXPct+"%", top: targetYPct+"%", transform:"translate(-50%,-50%) scale(0.3) rotate(8deg)", opacity:0, offset:1 }
-  ], { duration: 2300 });
+    { left:"50%", top:"50%", transform:t(1,0), opacity:1, offset:0, easing:"ease-in" },
+    { left:targetXPct+"%", top:targetYPct+"%", transform:t(0.42,10), opacity:1, offset:0.85, easing:"ease-out" },
+    { left:targetXPct+"%", top:targetYPct+"%", transform:t(0.3,10), opacity:0, offset:1 }
+  ], { duration: 600 });
 
   anim.onfinish = () => {
     ball.remove();
