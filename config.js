@@ -17,10 +17,13 @@ const TEAMS = {
   TU:      { name:"TU",       color:"#722899" }
 };
 
+/* homeSponsor/awaySponsor: Logo-Datei in assets/sponsors/ je Team/Spiel — bisher
+   nur fuer overlay.html genutzt (counter.html hat die Logos schon in den bg-JPGs
+   eingebacken), hier trotzdem zentral mitgepflegt fuer naechstes Jahr. */
 const GAMES = [
-  { id:1, label:"Damenmatchup",  home:"WU",      away:"MEDUNI", bg:"assets/game1_bg.jpg" },
-  { id:2, label:"Herrenmatchup", home:"WU",      away:"MEDUNI", bg:"assets/game2_bg.jpg" },
-  { id:3, label:"Herrenmatchup", home:"UNIWIEN", away:"TU",     bg:"assets/game3_bg.jpg" }
+  { id:1, label:"Damenmatchup",  home:"WU",      away:"MEDUNI", bg:"assets/game1_bg.jpg", homeSponsor:"assets/sponsors/redbull_mobile.png", awaySponsor:"assets/sponsors/lumya.png" },
+  { id:2, label:"Herrenmatchup", home:"WU",      away:"MEDUNI", bg:"assets/game2_bg.jpg", homeSponsor:"assets/sponsors/breitling.png",       awaySponsor:"assets/sponsors/gatorade.png" },
+  { id:3, label:"Herrenmatchup", home:"UNIWIEN", away:"TU",     bg:"assets/game3_bg.jpg", homeSponsor:"assets/sponsors/efs_consulting.png",  awaySponsor:"assets/sponsors/generali.png" }
 ];
 const GAME_COUNT = GAMES.length;
 

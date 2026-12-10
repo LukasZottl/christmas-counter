@@ -15,44 +15,63 @@
      transparent background (no extra setup needed, page itself has none). */
   #bar{
     position:fixed; right:18px; top:50%; transform:translateY(-50%);
-    width:min(300px, 32vw);
+    width:min(340px, 34vw);
     display:flex; flex-direction:column; gap:10px;
   }
+  .heading{
+    background:rgba(10,12,20,0.72); border:1px solid rgba(240,196,25,0.5);
+    border-radius:10px; padding:8px 14px; text-align:center;
+    font-size:13px; font-weight:800; text-transform:uppercase; letter-spacing:1.5px;
+    color:#f0c419;
+  }
   .row{
-    position:relative; overflow:visible; container-type:inline-size;
-    display:flex; align-items:center; justify-content:space-between;
+    position:relative;
+    display:flex; align-items:center; gap:10px;
     background:rgba(10,12,20,0.6);
     border-left:6px solid var(--team-color,#888);
     border-radius:10px;
-    padding:10px 14px;
+    padding:8px 14px;
   }
   .row.total{ border-left-color:#f0c419; background:rgba(10,12,20,0.72); }
-  .label{ font-size:13px; font-weight:800; text-transform:uppercase; letter-spacing:1px; opacity:0.85; }
-  .amount{ font-size:22px; font-weight:900; transition:transform .15s ease-out; display:inline-block; }
+  .sponsor-chip{
+    flex:0 0 auto; background:#fff; border-radius:6px; padding:3px 6px;
+    height:24px; display:flex; align-items:center; justify-content:center;
+  }
+  .sponsor-chip img{ height:100%; width:auto; max-width:64px; object-fit:contain; display:block; }
+  .label-col{ flex:1 1 auto; min-width:0; }
+  .label{ font-size:13px; font-weight:800; text-transform:uppercase; letter-spacing:1px; opacity:0.85; display:block; }
+  .amount{ font-size:22px; font-weight:900; transition:transform .15s ease-out; display:inline-block; flex:0 0 auto; }
   .row.total .label{ color:#f0c419; }
   .row.total .amount{ font-size:26px; }
   .amount.pulse{ transform:scale(1.22); }
 
-  .fly-ball{ position:absolute; left:50%; top:50%; pointer-events:none; z-index:5; }
+  /* Große Pop+Flug-Animation in Bildschirmmitte, fliegt dann zur Zeile */
+  #flyOverlay{ position:fixed; inset:0; pointer-events:none; overflow:hidden; z-index:10; }
+  .fly-ball{ position:absolute; left:50%; top:50%; pointer-events:none; }
   .fly-ball img{ display:block; width:100%; height:auto; }
-  .fly-ball.kugel{ filter:drop-shadow(0 4px 10px rgba(0,0,0,0.5)); }
+  .fly-ball.kugel{ filter:drop-shadow(0 6px 14px rgba(0,0,0,0.5)); }
 </style>
 </head>
 <body>
   <div id="bar">
+    <div class="heading">Freiwurfspendenaktion</div>
     <div class="row" id="rowHome">
-      <span class="label" id="homeLabel"></span>
+      <div class="sponsor-chip"><img id="homeSponsorImg" alt=""></div>
+      <div class="label-col"><span class="label" id="homeLabel"></span></div>
       <span class="amount" id="homeAmount">0 €</span>
     </div>
     <div class="row" id="rowAway">
-      <span class="label" id="awayLabel"></span>
+      <div class="sponsor-chip"><img id="awaySponsorImg" alt=""></div>
+      <div class="label-col"><span class="label" id="awayLabel"></span></div>
       <span class="amount" id="awayAmount">0 €</span>
     </div>
     <div class="row total">
-      <span class="label">Gesamt</span>
+      <div class="label-col"><span class="label">Gesamt</span></div>
       <span class="amount" id="totalAmount">0 €</span>
     </div>
   </div>
+
+  <div id="flyOverlay"></div>
 
 <script>
 /* ================= SOUND (same approach as counter.html, duplicated here
@@ -96,14 +115,14 @@ function playPlop(){
 document.addEventListener("click", unlockAudio, { once:true });
 
 /* ================= POP + STAR + FLY-TO-NUMBER ANIMATION =================
-   Same 40-frame WebP clip as counter.html (real alpha, from Lukas' eigenem
-   animation.mov), skaliert auf die Zeile statt auf ein Spardosen-Glas —
-   poppt über der Zeile auf, schrumpft dann in die Zahl hinein und verblasst. */
+   Gleicher 40-Frame WebP-Clip wie counter.html (echter Alphakanal, aus Lukas'
+   eigenem animation.mov) — poppt groß in der Bildschirmmitte auf, schrumpft
+   dann und fliegt zur passenden Zeile (Team-/Gesamtbetrag) in der Leiste. */
 const SEQ_FRAMES = 40, SEQ_FPS = 25;
 const SEQ_BALL_CX = 0.475, SEQ_BALL_CY = 0.593; // measured: ball-center as fraction of the frame
-const SEQ_BALL_W = 110; // cqw of the ROW's own width — sichtbarer Pop, bleibt aber in der Leiste
+const SEQ_BALL_W = 42; // vw — groß in der Mitte, wie von Lukas gewuenscht
 const KUGEL_CX = 0.494, KUGEL_CY = 0.611;
-const KUGEL_W = SEQ_BALL_W * 0.5747;
+const KUGEL_W = SEQ_BALL_W * 0.5747; // vw, bei scale 1 — schrumpft waehrend des Flugs
 
 const seqImages = [];
 for(let i=1; i<=SEQ_FRAMES; i++){
@@ -112,19 +131,20 @@ for(let i=1; i<=SEQ_FRAMES; i++){
   seqImages.push(img);
 }
 
+const flyOverlay = document.getElementById("flyOverlay");
+
 function popAt(side){
-  const row = document.getElementById(side === "home" ? "rowHome" : "rowAway");
   const amountEl = document.getElementById(side === "home" ? "homeAmount" : "awayAmount");
-  if(!row || !amountEl) return;
+  if(!amountEl) return;
 
   const seq = document.createElement("div");
   seq.className = "fly-ball";
-  seq.style.width = SEQ_BALL_W + "cqw";
+  seq.style.width = SEQ_BALL_W + "vw";
   seq.style.transform = `translate(-${SEQ_BALL_CX*100}%, -${SEQ_BALL_CY*100}%)`;
   const seqImg = document.createElement("img");
   seqImg.src = seqImages[0].src;
   seq.appendChild(seqImg);
-  row.appendChild(seq);
+  flyOverlay.appendChild(seq);
 
   setTimeout(playTwinkle, 220); // roughly when the stars start bursting in the clip
 
@@ -134,31 +154,30 @@ function popAt(side){
     if(frame >= SEQ_FRAMES){
       clearInterval(timer);
       seq.remove();
-      flyToAmount(row, amountEl);
+      flyToAmount(amountEl);
       return;
     }
     seqImg.src = seqImages[frame].src;
   }, 1000/SEQ_FPS);
 }
 
-function flyToAmount(row, amountEl){
-  const rowRect = row.getBoundingClientRect();
+function flyToAmount(amountEl){
   const amtRect = amountEl.getBoundingClientRect();
-  const targetXPct = ((amtRect.left + amtRect.width/2 - rowRect.left) / rowRect.width) * 100;
-  const targetYPct = ((amtRect.top + amtRect.height/2 - rowRect.top) / rowRect.height) * 100;
+  const targetXPct = ((amtRect.left + amtRect.width/2) / window.innerWidth) * 100;
+  const targetYPct = ((amtRect.top + amtRect.height/2) / window.innerHeight) * 100;
 
   const ball = document.createElement("div");
   ball.className = "fly-ball kugel";
-  ball.style.width = KUGEL_W + "cqw";
+  ball.style.width = KUGEL_W + "vw";
   ball.innerHTML = '<img src="assets/kugel_hd.png" alt="">';
-  row.appendChild(ball);
+  flyOverlay.appendChild(ball);
 
   const t = (s,r) => `translate(-${KUGEL_CX*100}%, -${KUGEL_CY*100}%) scale(${s}) rotate(${r}deg)`;
   const anim = ball.animate([
     { left:"50%", top:"50%", transform:t(1,0), opacity:1, offset:0, easing:"ease-in" },
-    { left:targetXPct+"%", top:targetYPct+"%", transform:t(0.15,10), opacity:1, offset:0.85, easing:"ease-out" },
+    { left:targetXPct+"%", top:targetYPct+"%", transform:t(0.13,10), opacity:1, offset:0.85, easing:"ease-out" },
     { left:targetXPct+"%", top:targetYPct+"%", transform:t(0.08,10), opacity:0, offset:1 }
-  ], { duration: 500 });
+  ], { duration: 650 });
 
   anim.onfinish = () => {
     ball.remove();
@@ -199,6 +218,8 @@ function render(){
   document.getElementById("awayLabel").textContent = TEAMS[game.away].name;
   document.getElementById("homeAmount").textContent = euro(home*DONATION_PER_FT);
   document.getElementById("awayAmount").textContent = euro(away*DONATION_PER_FT);
+  document.getElementById("homeSponsorImg").src = game.homeSponsor;
+  document.getElementById("awaySponsorImg").src = game.awaySponsor;
 
   let totalFt = 0;
   GAMES.forEach(g => { const c = state.games[g.id]; if(c) totalFt += (c.home + c.away); });
@@ -206,7 +227,7 @@ function render(){
 }
 
 async function init(){
-  render(); // Default-Labels sofort zeigen, noch vor dem Netzwerk-Roundtrip
+  render(); // Default-Labels/Logos sofort zeigen, noch vor dem Netzwerk-Roundtrip
   if(!window.supabase) return;
   const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
   const { data } = await sb.from(TABLE).select("*").eq("id", ROW_ID).single();
