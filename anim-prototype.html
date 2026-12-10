@@ -185,13 +185,17 @@ function playPlop(){
 /* ===== Lukas' own pop + star-burst clip (40 frames @25fps, real alpha) ===== */
 const SEQ_FRAMES = 40, SEQ_FPS = 25;
 const SEQ_BALL_CX = 0.475, SEQ_BALL_CY = 0.593; // measured: ball-center as fraction of the frame
-const SEQ_BALL_W  = 20; // cqw, display width of the sequence frame
+const SEQ_BALL_W  = 72; // cqw, display width of the sequence frame — big pop across the whole display
 
-// kugel_hd.png: measured ball-center fraction + width chosen so its sphere
-// diameter matches the sequence's sphere diameter 1:1 at the handoff moment
-// (no visible size jump between "Lukas' clip ends" and "our fly-away starts").
+// kugel_hd.png: measured ball-center fraction + width DERIVED from SEQ_BALL_W
+// (same ratio keeps its sphere diameter matching the sequence's sphere 1:1 at
+// the handoff moment — no visible size jump when the clip ends and the fly-
+// away starts, however big/small SEQ_BALL_W is tuned to).
 const KUGEL_CX = 0.494, KUGEL_CY = 0.611;
-const KUGEL_W  = 11.5;
+const KUGEL_W  = SEQ_BALL_W * 0.5747;
+// size of a single ball once it's sitting in the pile (BALL_MAX_D at REF_W),
+// so the fly-away always shrinks down to the correct, constant landing size.
+const PILE_BALL_W = (BALL_MAX_D / REF_W) * 100; // in cqw
 
 const seqImages = [];
 for(let i=1;i<=SEQ_FRAMES;i++){
@@ -240,10 +244,12 @@ function flyToGlass(stage, side){
   stage.appendChild(ball);
 
   const t = (s,r) => `translate(-${KUGEL_CX*100}%, -${KUGEL_CY*100}%) scale(${s}) rotate(${r}deg)`;
+  const scaleMid = PILE_BALL_W / KUGEL_W;        // ball ~= true pile-ball size just before it lands
+  const scaleEnd = scaleMid * (0.3/0.42);        // then a touch smaller as it fades, like before
   const anim = ball.animate([
     { left:"50%", top:"50%", transform:t(1,0), opacity:1, offset:0, easing:"ease-in" },
-    { left:targetXPct+"%", top:targetYPct+"%", transform:t(0.42,10), opacity:1, offset:0.85, easing:"ease-out" },
-    { left:targetXPct+"%", top:targetYPct+"%", transform:t(0.3,10), opacity:0, offset:1 }
+    { left:targetXPct+"%", top:targetYPct+"%", transform:t(scaleMid,10), opacity:1, offset:0.85, easing:"ease-out" },
+    { left:targetXPct+"%", top:targetYPct+"%", transform:t(scaleEnd,10), opacity:0, offset:1 }
   ], { duration: 600 });
 
   anim.onfinish = () => {
