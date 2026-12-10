@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Prototyp: Freiwurf-Animation + Sound</title>
+<style>
+  :root{ --gold:#f0c419; --red:#d1263b; }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;height:100%;}
+  body{
+    font-family: "Segoe UI", Arial, Helvetica, sans-serif;
+    background:#06080f;
+    color:#fff;
+    min-height:100vh;
+    user-select:none;
+  }
+  button{font-family:inherit; cursor:pointer; border:none;}
+  #app{position:relative; min-height:100vh; display:flex; flex-direction:column;}
+  .stage-outer{display:flex; align-items:center; justify-content:center; flex:1; padding:8px;}
+  .stage{
+    position:relative;
+    width:100%;
+    max-width:1700px;
+    aspect-ratio:1920/1080;
+    background:#000;
+    overflow:hidden;
+    border-radius:6px;
+  }
+  .stage-bg{position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:block;}
+  .stage-box{
+    position:absolute; transform:translate(-50%,-50%);
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    color:#111; text-align:center; line-height:1;
+  }
+  .total-label{ font-size:1.5cqw; font-weight:800; text-transform:uppercase; letter-spacing:1.5px; color:#333; margin-bottom:0.5cqw; }
+  .team-amount{ font-size:4.1cqw; font-weight:900; letter-spacing:0.5px; }
+  .ball{ position:absolute; transform:translate(-50%,-50%); pointer-events:none; filter:drop-shadow(0 2px 3px rgba(0,0,0,0.35)); }
+  .ball img{ display:block; width:100%; height:auto; }
+
+  .controls-row{display:flex; justify-content:center; gap:20px; padding:16px; flex-wrap:wrap;}
+  .btn-ft{ padding:16px 28px; border-radius:14px; font-size:18px; font-weight:800; color:#fff; box-shadow:0 5px 0 rgba(0,0,0,0.35); }
+  .btn-ft:active{ transform:translateY(4px); box-shadow:none; }
+  .pill-btn{background:rgba(255,255,255,0.08); color:#fff; border:1px solid rgba(255,255,255,0.25); border-radius:999px; padding:8px 16px; font-size:13px;}
+  .note{ text-align:center; opacity:0.6; font-size:12px; padding:0 20px 16px; }
+
+  /* ---------- flying ball + stars (the new animation) ---------- */
+  .fly-ball{
+    position:absolute; left:50%; top:50%; pointer-events:none; z-index:40;
+    filter: drop-shadow(0 6px 14px rgba(0,0,0,0.5));
+  }
+  .fly-ball img{ display:block; width:100%; height:auto; }
+  .fly-star{
+    position:absolute; left:50%; top:50%; pointer-events:none; z-index:39;
+    font-size:2.6cqw; color:var(--gold);
+    text-shadow:0 0 6px rgba(240,196,25,0.9), 0 0 14px rgba(255,255,255,0.6);
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="stage-outer">
+    <div class="stage" id="stage">
+      <img class="stage-bg" src="assets/wu_meduni_bg.jpg" alt="">
+      <div class="stage-box" id="totalBox" style="left:50%; top:21.06%; width:30.73%;">
+        <div class="total-label">Spenden gesamt</div>
+        <div class="total-amount" id="totalAmount">0 €</div>
+      </div>
+      <div class="stage-box" id="leftBox" style="left:26.27%; top:88.43%; width:21.82%;">
+        <div class="team-amount" id="leftAmount">0 €</div>
+      </div>
+      <div class="stage-box" id="rightBox" style="left:73.93%; top:88.43%; width:21.82%;">
+        <div class="team-amount" id="rightAmount">0 €</div>
+      </div>
+      <div id="leftBalls"></div>
+      <div id="rightBalls"></div>
+    </div>
+  </div>
+  <div class="controls-row">
+    <button class="btn-ft" style="background:#3e00ff" onclick="trigger('home')">✓ Freiwurf testen – WU</button>
+    <button class="btn-ft" style="background:#04a550" onclick="trigger('away')">✓ Freiwurf testen – MedUni</button>
+    <button class="pill-btn" onclick="resetDemo()">↺ Demo zurücksetzen</button>
+  </div>
+  <p class="note">Nur ein Design-Prototyp — testet ausschließlich Animation + Sound, hat keine Verbindung zum echten Zähler. Lautstärke am Gerät aufdrehen.</p>
+</div>
+
+<script>
+/* ===== same layout constants as the real counter.html ===== */
+const REF_W = 1920, REF_H = 1080;
+const DONATION_PER_FT = 25;
+const LAYOUT = {
+  leftJar:  { cx:500,  cy:670, rx:300, ry:195 },
+  rightJar: { cx:1420, cy:670, rx:300, ry:195 }
+};
+const BALL_MAX_D = 92, BALL_MIN_D = 24, BALL_SHAPE_N = 2.6;
+
+let counts = { home:0, away:0 };
+
+function buildRows(diameter, jar){
+  const margin = diameter/2;
+  const effRx = Math.max(14, jar.rx - margin);
+  const effRy = Math.max(14, jar.ry - margin);
+  const rowHeight = diameter * 0.88;
+  const rowCount = Math.max(1, Math.ceil((2*effRy) / rowHeight));
+  const spacing = diameter * 0.92;
+  const rows = [];
+  for(let r=0; r<rowCount; r++){
+    const yRel = effRy - r*rowHeight - rowHeight*0.5;
+    if(yRel < -effRy) continue;
+    const norm = Math.min(1, Math.abs(yRel)/effRy);
+    const halfWidth = effRx * Math.pow(Math.max(0, 1 - Math.pow(norm, BALL_SHAPE_N)), 1/BALL_SHAPE_N);
+    const count = Math.max(1, Math.floor((halfWidth*2) / spacing));
+    const xs = [];
+    for(let i=0;i<count;i++){
+      const frac = count === 1 ? 0.5 : i/(count-1);
+      xs.push(-halfWidth + frac*halfWidth*2);
+    }
+    xs.sort((a,b) => Math.abs(a) - Math.abs(b));
+    rows.push({ yRel, xs });
+  }
+  return rows;
+}
+function rowsCapacity(rows){ return rows.reduce((s,r) => s + r.xs.length, 0); }
+function layoutBalls(n, jar, seed){
+  if(n <= 0) return { points: [], diameter: 0 };
+  let diameter = BALL_MAX_D;
+  let rows = buildRows(diameter, jar);
+  while(rowsCapacity(rows) < n && diameter > BALL_MIN_D){ diameter -= 2; rows = buildRows(diameter, jar); }
+  const points = [];
+  let remaining = n;
+  for(const row of rows){
+    if(remaining <= 0) break;
+    const take = Math.min(row.xs.length, remaining);
+    for(let i=0;i<take;i++){ points.push({ x: jar.cx + row.xs[i], y: jar.cy + row.yRel, rot:0 }); }
+    remaining -= take;
+  }
+  return { points, diameter };
+}
+function renderPile(side){
+  const jar = side === "home" ? LAYOUT.leftJar : LAYOUT.rightJar;
+  const host = document.getElementById(side === "home" ? "leftBalls" : "rightBalls");
+  const { points, diameter } = layoutBalls(counts[side], jar, side);
+  const wCqw = (diameter / REF_W * 100).toFixed(3);
+  host.innerHTML = points.map(p => {
+    const leftPct = (p.x / REF_W * 100).toFixed(3);
+    const topPct = (p.y / REF_H * 100).toFixed(3);
+    return `<div class="ball" style="left:${leftPct}%; top:${topPct}%; width:${wCqw}cqw;"><img src="assets/kugel.png" alt=""></div>`;
+  }).join("");
+}
+function renderAmounts(){
+  document.getElementById("leftAmount").textContent = (counts.home*DONATION_PER_FT) + " €";
+  document.getElementById("rightAmount").textContent = (counts.away*DONATION_PER_FT) + " €";
+  document.getElementById("totalAmount").textContent = ((counts.home+counts.away)*DONATION_PER_FT) + " €";
+}
+function resetDemo(){ counts = { home:0, away:0 }; renderPile("home"); renderPile("away"); renderAmounts(); }
+
+/* ===== sound (synthesised, no audio file needed) ===== */
+let actx = null;
+function audioCtx(){ return actx || (actx = new (window.AudioContext||window.webkitAudioContext)()); }
+function playTwinkle(){
+  try{
+    const ctx = audioCtx(); const now = ctx.currentTime;
+    [1046.5, 1318.5, 1568, 2093].forEach((freq, i) => {
+      const osc = ctx.createOscillator(), gain = ctx.createGain();
+      osc.type = "triangle"; osc.frequency.value = freq;
+      const t0 = now + i*0.07;
+      gain.gain.setValueAtTime(0, t0);
+      gain.gain.linearRampToValueAtTime(0.18, t0+0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0+0.22);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t0); osc.stop(t0+0.25);
+    });
+  }catch(e){}
+}
+function playPlop(){
+  try{
+    const ctx = audioCtx(); const now = ctx.currentTime;
+    const osc = ctx.createOscillator(), gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.exponentialRampToValueAtTime(90, now+0.18);
+    gain.gain.setValueAtTime(0.22, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now+0.22);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now); osc.stop(now+0.25);
+  }catch(e){}
+}
+
+/* ===== the pop + spin + fly-to-glass animation ===== */
+function trigger(side){
+  const stage = document.getElementById("stage");
+  const jar = side === "home" ? LAYOUT.leftJar : LAYOUT.rightJar;
+  const targetXPct = (jar.cx / REF_W * 100);
+  const targetYPct = (jar.cy / REF_H * 100) - 6; // aim a bit above jar center, like dropping in
+
+  playTwinkle();
+
+  // star burst
+  const starGlyphs = ["★","✦","✧","★","✦"];
+  for(let i=0;i<8;i++){
+    const star = document.createElement("div");
+    star.className = "fly-star";
+    star.textContent = starGlyphs[i % starGlyphs.length];
+    stage.appendChild(star);
+    const angle = (i/8)*Math.PI*2;
+    const dist = 11 + Math.random()*4; // vmin-ish via % of stage width
+    const dx = Math.cos(angle)*dist, dy = Math.sin(angle)*dist*0.7;
+    star.animate([
+      { transform:"translate(-50%,-50%) scale(0.2) rotate(0deg)", opacity:0, left:"50%", top:"50%" },
+      { transform:"translate(-50%,-50%) scale(1) rotate(60deg)", opacity:1, offset:0.3, left:(50)+"%", top:(50)+"%" },
+      { transform:"translate(-50%,-50%) scale(0.6) rotate(140deg)", opacity:0, left:(50+dx)+"%", top:(50+dy)+"%" }
+    ], { duration: 650, easing:"ease-out" }).onfinish = () => star.remove();
+  }
+
+  // big center ball popping, spinning slightly, then flying to the glass
+  const ball = document.createElement("div");
+  ball.className = "fly-ball";
+  ball.style.width = "16cqw";
+  ball.innerHTML = '<img src="assets/kugel.png" alt="">';
+  stage.appendChild(ball);
+
+  const anim = ball.animate([
+    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(0.2) rotate(0deg)", opacity:0, offset:0 },
+    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.35) rotate(-14deg)", opacity:1, offset:0.2 },
+    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.18) rotate(10deg)", opacity:1, offset:0.38 },
+    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.25) rotate(-6deg)", opacity:1, offset:0.56 },
+    { left: targetXPct+"%", top: targetYPct+"%", transform:"translate(-50%,-50%) scale(0.42) rotate(8deg)", opacity:1, offset:0.92 },
+    { left: targetXPct+"%", top: targetYPct+"%", transform:"translate(-50%,-50%) scale(0.3) rotate(8deg)", opacity:0, offset:1 }
+  ], { duration: 1300, easing:"cubic-bezier(.22,.85,.3,1.1)" });
+
+  anim.onfinish = () => {
+    ball.remove();
+    playPlop();
+    counts[side] += 1;
+    renderPile(side);
+    renderAmounts();
+  };
+}
+
+resetDemo();
+</script>
+</body>
+</html>
