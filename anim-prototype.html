@@ -212,21 +212,24 @@ function trigger(side){
     ], { duration: 650, easing:"ease-out" }).onfinish = () => star.remove();
   }
 
-  // big center ball popping, spinning slightly, then flying to the glass
+  // big center ball popping, spinning slightly, HOLDING, then flying to the glass
   const ball = document.createElement("div");
   ball.className = "fly-ball";
   ball.style.width = "16cqw";
-  ball.innerHTML = '<img src="assets/kugel.png" alt="">';
+  ball.innerHTML = '<img src="assets/kugel_hd.png" alt="">';
   stage.appendChild(ball);
 
   const anim = ball.animate([
     { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(0.2) rotate(0deg)", opacity:0, offset:0 },
-    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.35) rotate(-14deg)", opacity:1, offset:0.2 },
-    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.18) rotate(10deg)", opacity:1, offset:0.38 },
-    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.25) rotate(-6deg)", opacity:1, offset:0.56 },
-    { left: targetXPct+"%", top: targetYPct+"%", transform:"translate(-50%,-50%) scale(0.42) rotate(8deg)", opacity:1, offset:0.92 },
+    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.35) rotate(-14deg)", opacity:1, offset:0.13 },
+    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.18) rotate(10deg)", opacity:1, offset:0.24 },
+    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.25) rotate(-6deg)", opacity:1, offset:0.36 },
+    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.2) rotate(4deg)", opacity:1, offset:0.5 },
+    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.22) rotate(-2deg)", opacity:1, offset:0.65 },
+    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.2) rotate(0deg)", opacity:1, offset:0.78 },
+    { left: targetXPct+"%", top: targetYPct+"%", transform:"translate(-50%,-50%) scale(0.42) rotate(8deg)", opacity:1, offset:0.96 },
     { left: targetXPct+"%", top: targetYPct+"%", transform:"translate(-50%,-50%) scale(0.3) rotate(8deg)", opacity:0, offset:1 }
-  ], { duration: 1300, easing:"cubic-bezier(.22,.85,.3,1.1)" });
+  ], { duration: 2000, easing:"cubic-bezier(.22,.85,.3,1.1)" });
 
   anim.onfinish = () => {
     ball.remove();
