@@ -220,17 +220,21 @@ function trigger(side){
   ball.innerHTML = '<img src="assets/kugel_hd.png" alt="">';
   stage.appendChild(ball);
 
+  // NOTE: easing lives on each KEYFRAME (paces the segment to the next one),
+  // never as one global option — a single global easing would otherwise warp
+  // the whole timeline (e.g. a bouncy curve finishing "visually" long before
+  // its declared duration), silently shrinking every hold/wait we set below.
   const anim = ball.animate([
-    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(0.2) rotate(0deg)", opacity:0, offset:0 },
-    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.35) rotate(-14deg)", opacity:1, offset:0.13 },
-    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.18) rotate(10deg)", opacity:1, offset:0.24 },
-    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.25) rotate(-6deg)", opacity:1, offset:0.36 },
-    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.2) rotate(4deg)", opacity:1, offset:0.5 },
-    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.22) rotate(-2deg)", opacity:1, offset:0.6 },
-    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.2) rotate(0deg)", opacity:1, offset:0.82 },
-    { left: targetXPct+"%", top: targetYPct+"%", transform:"translate(-50%,-50%) scale(0.42) rotate(8deg)", opacity:1, offset:0.97 },
+    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(0.2) rotate(0deg)", opacity:0, offset:0, easing:"cubic-bezier(.34,1.56,.64,1)" },
+    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.35) rotate(-14deg)", opacity:1, offset:0.13, easing:"ease-in-out" },
+    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.18) rotate(10deg)", opacity:1, offset:0.24, easing:"ease-in-out" },
+    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.25) rotate(-6deg)", opacity:1, offset:0.36, easing:"ease-in-out" },
+    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.2) rotate(4deg)", opacity:1, offset:0.5, easing:"ease-in-out" },
+    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.22) rotate(-2deg)", opacity:1, offset:0.6, easing:"ease-in-out" },
+    { left:"50%", top:"50%", transform:"translate(-50%,-50%) scale(1.2) rotate(0deg)", opacity:1, offset:0.82, easing:"ease-in" },
+    { left: targetXPct+"%", top: targetYPct+"%", transform:"translate(-50%,-50%) scale(0.42) rotate(8deg)", opacity:1, offset:0.97, easing:"ease-out" },
     { left: targetXPct+"%", top: targetYPct+"%", transform:"translate(-50%,-50%) scale(0.3) rotate(8deg)", opacity:0, offset:1 }
-  ], { duration: 2300, easing:"cubic-bezier(.22,.85,.3,1.1)" });
+  ], { duration: 2300 });
 
   anim.onfinish = () => {
     ball.remove();
